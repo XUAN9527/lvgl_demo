@@ -1,0 +1,11 @@
+idf_component_register(
+	SRCS 
+		"board_lcd.c"
+		"tca9554.c"
+    INCLUDE_DIRS 
+		"include"
+	REQUIRES
+		driver
+		esp_lcd
+		log
+)
