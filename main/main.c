@@ -45,18 +45,29 @@ void app_main(void)
 
     lv_disp_drv_register(&disp_drv);
 
-   // 设置深灰色背景
-	lv_obj_set_style_bg_color(lv_scr_act(), lv_color_make(30, 30, 30), 0);
+	// 1. 设置背景颜色和不透明度
+	lv_obj_set_style_bg_color(lv_scr_act(), lv_color_make(244, 247, 250), 0);
+	lv_obj_set_style_bg_opa(lv_scr_act(), LV_OPA_COVER, 0);
+
+	// 清理屏幕（可选，视具体逻辑而定）
 	lv_obj_clean(lv_scr_act());
 
-	// 立即刷新显示器
-	lv_disp_t *disp = lv_disp_get_default();
-	lv_refr_now(disp);
+	// 2. 创建 Label
+	lv_obj_t *label = lv_label_create(lv_scr_act());
 
-    // 创建 Label
-    lv_obj_t *label = lv_label_create(lv_scr_act());
-    lv_label_set_text(label, "Hello LVGL");
-    lv_obj_center(label);
+	// 3. 设置 32 号字体
+	// 注意：必须先在 lv_conf.h 中开启 LV_FONT_MONTSERRAT_32
+	lv_obj_set_style_text_font(label, &lv_font_montserrat_32, 0);
+
+	// 4. 设置文字颜色（你选的深蓝灰非常专业）
+	lv_obj_set_style_text_color(label, lv_color_make(44, 62, 80), 0);
+
+	// 5. 设置内容并居中
+	lv_label_set_text(label, "Hello LVGL");
+	lv_obj_center(label); 
+
+	// 立即刷新（通常由定时器自动处理，手动调用也可以）
+	lv_refr_now(NULL);
 
     // LVGL 定时器循环
     while (1)
