@@ -29,8 +29,15 @@ static const char *TAG = "BOARD_LCD";
 #define LCD_MIRROR_Y                (true)
 #define LCD_COLOR_INV               (false)
 
-static esp_lcd_panel_handle_t s_panel_handle = NULL;
+// 1. 定义触摸中断引脚（对应 TCA9554 的 P4）
+#define TP_INT_PIN_BIT   			BIT(4)
 
+bool board_lcd_read_tp(uint16_t *x, uint16_t *y)
+{
+	return tca9554_read_tp(x, y);
+}
+
+static esp_lcd_panel_handle_t s_panel_handle = NULL;
 void board_lcd_draw_bitmap(int x_start, int y_start, int w, int h, const void *color_data)
 {
     if (!s_panel_handle) return;
@@ -66,6 +73,7 @@ esp_err_t board_lcd_init(esp_lcd_panel_handle_t *out_panel_handle, void *cb)
 	tca9554_set_io_config(LCD_CTRL_GPIO, TCA9554_IO_OUTPUT);
 	tca9554_set_io_config(LCD_RST_GPIO, TCA9554_IO_OUTPUT);
 	tca9554_set_io_config(LCD_CS_GPIO, TCA9554_IO_OUTPUT);
+	tca9554_set_io_config(TP_INT_PIN_BIT, TCA9554_IO_INPUT);
 	
 	// Ensure all control pins start in a known state
 	tca9554_set_output_state(LCD_CTRL_GPIO, TCA9554_IO_LOW);

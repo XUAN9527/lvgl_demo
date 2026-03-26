@@ -34,12 +34,38 @@ static const char *TAG = "TCA9554";
 static uint16_t tca9554_addr = 0;
 static i2c_master_bus_handle_t tca_bus = NULL;
 static i2c_master_dev_handle_t tca_dev = NULL;
+static i2c_master_dev_handle_t tp_dev = NULL;  // 新增：触摸设备句柄
 static bool tca_owns_i2c_port = false;
 
 #define TCA9554_INPUT_PORT              0x00
 #define TCA9554_OUTPUT_PORT             0x01
 #define TCA9554_POLARITY_INVERSION_PORT 0x02
 #define TCA9554_CONFIGURATION_PORT      0x03
+
+#define FT5436_I2C_ADDR                 0x24  // 触摸芯片地址
+
+// --- 新增函数：读取触摸坐标 ---
+bool tca9554_read_tp(uint16_t *x, uint16_t *y)
+{
+    if (!tp_dev) return false;
+
+    uint8_t data[6];
+    uint8_t reg = 0x03; // 坐标起始寄存器
+
+    // 读取6字节坐标数据
+    esp_err_t ret = i2c_master_transmit_receive(tp_dev, &reg, 1, data, 6, 100);
+    if (ret != ESP_OK) return false;
+
+    // FT5436 状态位解析 (data[0]高两位: 0为按下, 1为抬起, 2为接触)
+    uint8_t event = data[0] >> 6;
+    if (event == 0 || event == 2) {
+        *x = ((data[0] & 0x0f) << 8) | data[1];
+        *y = ((data[2] & 0x0f) << 8) | data[3];
+		ESP_LOGI("TP_DEBUG", "Raw TP: X=%d, Y=%d", *x, *y); // 加这行
+        return true;
+    }
+    return false;
+}
 
 static esp_err_t tca9554_write_reg(uint8_t reg_addr, uint8_t data)
 {
@@ -122,67 +148,51 @@ esp_err_t tca9554_init(esp_tca9554_config_t *cfg)
 	tca_owns_i2c_port = true;
 	ESP_LOGI(TAG, "Created new I2C bus on port %d", cfg->i2c_port);
 
-	/* probe known 7‑bit addresses for TCA9554
-	   Common addresses: 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27
-	   based on A0,A1,A2 pins (all low = 0x20) */
-	const uint16_t addrs[] = { 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27 };
-	ESP_LOGI(TAG, "probing TCA9554 addresses 0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x", 
-		addrs[0], addrs[1], addrs[2], addrs[3], addrs[4], addrs[5], addrs[6], addrs[7]);
-	
-	/* Try probing multiple times with delay between attempts */
-	for (int attempt = 0; attempt < 3; ++attempt) {
-		if (attempt > 0) {
-			ESP_LOGW(TAG, "Retry probing TCA9554, attempt %d/3", attempt + 1);
-			vTaskDelay(100 / portTICK_PERIOD_MS);
-		}
-		
-		for (size_t i = 0; i < sizeof(addrs)/sizeof(addrs[0]); ++i) {
-			if (i2c_master_probe(tca_bus, addrs[i], 100) == ESP_OK) {
-				tca9554_addr = addrs[i];
-				ESP_LOGI(TAG, "Detected IO expander at 0x%02x", tca9554_addr);
-				i2c_device_config_t dev_cfg = {
-					.dev_addr_length = I2C_ADDR_BIT_LEN_7,
-					.device_address = tca9554_addr,
-					.scl_speed_hz = 100000,
-					.flags = {0},
-				};
-				ret = i2c_master_bus_add_device(tca_bus, &dev_cfg, &tca_dev);
-				if (ret != ESP_OK) {
-					ESP_LOGE(TAG, "i2c_master_bus_add_device failed: %s", esp_err_to_name(ret));
-					i2c_del_master_bus(tca_bus);
-					tca_bus = NULL;
-					return ret;
-				}
-				ESP_LOGI(TAG, "TCA9554 initialized successfully");
-				return ESP_OK;
-			}
+	// 探测并添加 TCA9554 设备
+	ESP_LOGI(TAG, "Scanning I2C bus for other devices...");
+	for (int i = 0x01; i < 0x7F; i++) {
+		esp_err_t res = i2c_master_probe(tca_bus, i, 100);
+		if (res == ESP_OK) {
+			ESP_LOGW(TAG, "Found active device at address: 0x%02x", i);
 		}
 	}
-	
-	ESP_LOGE(TAG, "TCA9554 not found after 3 attempts");
-	/* Don't delete the bus here as it might be shared with camera */
-	/* Just clear our local reference */
-	tca_bus = NULL;
-	return ESP_ERR_NOT_FOUND;
+
+	// 探测并添加 TCA9554 设备
+    const uint16_t addrs[] = { 0x20 };
+    for (size_t i = 0; i < sizeof(addrs)/sizeof(addrs[0]); ++i) {
+        if (i2c_master_probe(tca_bus, addrs[i], 100) == ESP_OK) {
+            tca9554_addr = addrs[i];
+            i2c_device_config_t dev_cfg = {
+                .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+                .device_address = tca9554_addr,
+                .scl_speed_hz = 100000,
+            };
+            i2c_master_bus_add_device(tca_bus, &dev_cfg, &tca_dev);
+            ESP_LOGI(TAG, "TCA9554 found at 0x%02x", tca9554_addr);
+
+            // --- 新增：成功发现IO扩展后，顺便添加触摸设备 ---
+            i2c_device_config_t tp_cfg = {
+                .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+                .device_address = FT5436_I2C_ADDR,
+                .scl_speed_hz = 100000,
+            };
+            if (i2c_master_bus_add_device(tca_bus, &tp_cfg, &tp_dev) == ESP_OK) {
+                ESP_LOGI(TAG, "Touch device added at 0x%02x", FT5436_I2C_ADDR);
+            }else {
+				ESP_LOGW(TAG, "Touch device not found at 0x%02x", FT5436_I2C_ADDR);
+			}
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t tca9554_deinit()
 {
-	if (tca_dev) {
-		i2c_master_bus_rm_device(tca_dev);
-		tca_dev = NULL;
-	}
-	if (tca_bus && tca_owns_i2c_port) {
-		i2c_del_master_bus(tca_bus);
-		tca_bus = NULL;
-		tca_owns_i2c_port = false;
-	} else if (tca_bus) {
-		/* We don't delete the bus here as it might be shared */
-		tca_bus = NULL;
-	}
-	/* clear address too, avoids stale value if driver is re‑inited */
-	tca9554_addr = 0;
-	return ESP_OK;
+	if (tp_dev) { i2c_master_bus_rm_device(tp_dev); tp_dev = NULL; }
+    if (tca_dev) { i2c_master_bus_rm_device(tca_dev); tca_dev = NULL; }
+    if (tca_bus && tca_owns_i2c_port) { i2c_del_master_bus(tca_bus); tca_bus = NULL; }
+    return ESP_OK;
 }
 
 esp_tca9554_io_level_t tca9554_get_input_state(esp_tca9554_gpio_num_t gpio_num)

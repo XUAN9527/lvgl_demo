@@ -12,3 +12,4 @@
 esp_err_t board_lcd_init(esp_lcd_panel_handle_t *out_panel_handle, void *cb);
 void board_lcd_draw_bitmap(int x, int y, int w, int h, const void *data);
 esp_err_t board_lcd_init(esp_lcd_panel_handle_t *out_panel_handle, void *cb);
+bool board_lcd_read_tp(uint16_t *x, uint16_t *y);

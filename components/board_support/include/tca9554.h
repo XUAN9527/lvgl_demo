@@ -65,6 +65,7 @@ esp_err_t tca9554_set_polarity_inversion(esp_tca9554_gpio_num_t gpio_num, esp_tc
 esp_tca9554_io_config_t tca9554_get_io_config(esp_tca9554_gpio_num_t gpio_num);
 esp_err_t tca9554_set_io_config(esp_tca9554_gpio_num_t gpio_num, esp_tca9554_io_config_t io_config);
 void tca9554_read_all(void);
+bool tca9554_read_tp(uint16_t *x, uint16_t *y);
 
 #ifdef __cplusplus
 }
