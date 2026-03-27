@@ -4,6 +4,10 @@
 #include "board_lcd.h"
 #include "esp_system.h"
 #include "esp_random.h"  // 修复点 1：必须包含此头文件
+#include <stdbool.h>
+#include "esp_log.h"
+
+LV_FONT_DECLARE(lv_font_montserrat_32);
 
 // LVGL 显存缓冲区
 #define BUF_HEIGHT 40
@@ -18,12 +22,15 @@ static const char * phrases[] = {"Hello LVGL", "S3-Korvo V3", "Touch Worked!", "
 static int phrase_idx = 0;
 
 // --- 触摸读取回调 ---
-void my_touchpad_read(lv_indev_drv_t * drv, lv_indev_data_t * data) {
-    uint16_t x, y;
-    if (board_lcd_read_tp(&x, &y) == ESP_OK) {
+void my_touchpad_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
+    uint16_t x = 0, y = 0;
+    bool touched = board_lcd_read_tp(&x, &y);
+
+    if (touched) {
         data->state = LV_INDEV_STATE_PR;
         data->point.x = x;
         data->point.y = y;
+   		ESP_LOGI("MAIN", "touch read: %d, x=%u y=%u", touched, (unsigned int)x, (unsigned int)y);
     } else {
         data->state = LV_INDEV_STATE_REL;
     }
@@ -36,18 +43,25 @@ static void release_event_cb(lv_event_t * e) {
 }
 
 static void screen_click_event_cb(lv_event_t * e) {
+    ESP_LOGI("EVENT", "Screen Clicked!");
     lv_obj_t * label = (lv_obj_t *)lv_event_get_user_data(e);
     
-    // 切换文字
+    // 1. 切换文字
     phrase_idx = (phrase_idx + 1) % 4;
     lv_label_set_text(label, phrases[phrase_idx]);
 
-    // 随机变色反馈
-    lv_color_t random_col = lv_color_make(esp_random()%150, esp_random()%150, esp_random()%150);
-    lv_obj_set_style_text_color(label, random_col, 0);
-    
-    // 缩放动画 (放大)
-    lv_obj_set_style_transform_zoom(label, 300, 0); 
+    // 2. 使用高对比度颜色（纯红或纯蓝），确保能看见
+    if(phrase_idx % 2 == 0) {
+        lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_RED), 0);
+    } else {
+        lv_obj_set_style_text_color(label, lv_palette_main(LV_PALETTE_BLUE), 0);
+    }
+
+    // 3. 暂时注销缩放，看看文字是否回来
+    // lv_obj_set_style_transform_zoom(label, 300, 0); 
+
+    // 4. 强制重绘
+    lv_obj_invalidate(label);
 }
 
 // --- 刷新回调 ---
@@ -81,28 +95,34 @@ void app_main(void)
     lv_indev_drv_register(&indev_drv);
 
     // 4. 构建 UI
+    // 设置背景色
     lv_obj_set_style_bg_color(lv_scr_act(), lv_color_make(244, 247, 250), 0);
     lv_obj_set_style_bg_opa(lv_scr_act(), LV_OPA_COVER, 0);
 
+    // 创建 Label
     lv_obj_t *label = lv_label_create(lv_scr_act());
+    
+    // --- 关键修改：设置 Label 的大小和对齐 ---
+    lv_obj_set_size(label, 300, 50);             // 给 Label 一个固定的容器大小
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0); // 文字在容器内居中
     lv_obj_set_style_text_font(label, &lv_font_montserrat_32, 0);
     lv_obj_set_style_text_color(label, lv_color_make(44, 62, 80), 0);
     lv_label_set_text(label, phrases[0]);
-    lv_obj_center(label); 
+    lv_obj_center(label);                       // 容器在屏幕居中
 
-    // 设置屏幕可点击
-    lv_obj_add_flag(lv_scr_act(), LV_OBJ_FLAG_CLICKABLE);
+    // 设置 Label 为可点击（或者保持点击屏幕也可以，但我建议点 Label 更直观）
+    lv_obj_add_flag(label, LV_OBJ_FLAG_CLICKABLE);
     
-    // 绑定点击事件 (切换文字)
-    lv_obj_add_event_cb(lv_scr_act(), screen_click_event_cb, LV_EVENT_CLICKED, label);
+    // 绑定点击事件到 Label 
+    lv_obj_add_event_cb(label, screen_click_event_cb, LV_EVENT_CLICKED, label);
     
-    // 绑定释放事件 (恢复缩放)
-    lv_obj_add_event_cb(lv_scr_act(), release_event_cb, LV_EVENT_RELEASED, label);
+    // 暂时注释掉释放事件，排除干扰
+    // lv_obj_add_event_cb(label, release_event_cb, LV_EVENT_RELEASED, label);
 
     // 5. 任务循环
     while (1) {
+        lv_tick_inc(10); 
         lv_timer_handler();
-		lv_tick_inc(pdMS_TO_TICKS(10)); // 告诉 LVGL 过去了 10 毫秒
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

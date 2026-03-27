@@ -11,6 +11,7 @@
 #include "driver/i2c_master.h"
 #include "driver/i2c_types.h"
 #include "include/tca9554.h"
+#include "esp_lcd_touch_tt21100.h"
 
 /* Define error codes if not already defined (should be in esp_err.h) */
 #ifndef ESP_FAIL
@@ -34,7 +35,10 @@ static const char *TAG = "TCA9554";
 static uint16_t tca9554_addr = 0;
 static i2c_master_bus_handle_t tca_bus = NULL;
 static i2c_master_dev_handle_t tca_dev = NULL;
-static i2c_master_dev_handle_t tp_dev = NULL;  // 新增：触摸设备句柄
+/* Touch related handles (use esp_lcd touch API for TT21100) */
+static i2c_master_dev_handle_t tp_dev = NULL;  // legacy/raw device handle (not used for TT21100)
+static esp_lcd_panel_io_handle_t tp_io = NULL;
+static esp_lcd_touch_handle_t tp_handle = NULL;  // TT21100 touch handle
 static bool tca_owns_i2c_port = false;
 
 #define TCA9554_INPUT_PORT              0x00
@@ -42,29 +46,46 @@ static bool tca_owns_i2c_port = false;
 #define TCA9554_POLARITY_INVERSION_PORT 0x02
 #define TCA9554_CONFIGURATION_PORT      0x03
 
-#define FT5436_I2C_ADDR                 0x24  // 触摸芯片地址
+/* TT21100 I2C address (driver defines same constant as ESP_LCD_TOUCH_IO_I2C_TT21100_ADDRESS) */
+#define TT21100_I2C_ADDR                 0x24  // 触摸芯片地址
 
-// --- 新增函数：读取触摸坐标 ---
 bool tca9554_read_tp(uint16_t *x, uint16_t *y)
 {
-    if (!tp_dev) return false;
+	if (!tp_handle) return false;
 
-    uint8_t data[6];
-    uint8_t reg = 0x03; // 坐标起始寄存器
+	esp_err_t err = esp_lcd_touch_read_data(tp_handle);
+	if (err != ESP_OK) {
+		ESP_LOGW(TAG, "esp_lcd_touch_read_data failed: %s", esp_err_to_name(err));
+		return false;
+	}
 
-    // 读取6字节坐标数据
-    esp_err_t ret = i2c_master_transmit_receive(tp_dev, &reg, 1, data, 6, 100);
-    if (ret != ESP_OK) return false;
+	esp_lcd_touch_point_data_t pts[CONFIG_ESP_LCD_TOUCH_MAX_POINTS];
+	uint8_t points = 0;
+	err = esp_lcd_touch_get_data(tp_handle, pts, &points, CONFIG_ESP_LCD_TOUCH_MAX_POINTS);
+	if (err != ESP_OK) {
+		ESP_LOGW(TAG, "esp_lcd_touch_get_data failed: %s", esp_err_to_name(err));
+		return false;
+	}
 
-    // FT5436 状态位解析 (data[0]高两位: 0为按下, 1为抬起, 2为接触)
-    uint8_t event = data[0] >> 6;
-    if (event == 0 || event == 2) {
-        *x = ((data[0] & 0x0f) << 8) | data[1];
-        *y = ((data[2] & 0x0f) << 8) | data[3];
-		ESP_LOGI("TP_DEBUG", "Raw TP: X=%d, Y=%d", *x, *y); // 加这行
-        return true;
-    }
-    return false;
+	if (points == 0) return false;
+
+	/* 取第一个点，并裁剪到屏幕范围以防异常坐标 */
+	uint16_t rx = pts[0].x;
+	uint16_t ry = pts[0].y;
+	if (rx >= 320) {
+		ESP_LOGW(TAG, "touch x out of range: %u, clamp to 319", (unsigned int)rx);
+		rx = 319;
+	}
+	if (ry >= 240) {
+		ESP_LOGW(TAG, "touch y out of range: %u, clamp to 239", (unsigned int)ry);
+		ry = 239;
+	}
+
+	ESP_LOGI(TAG, "touch points=%u x=%u y=%u", (unsigned int)points, (unsigned int)rx, (unsigned int)ry);
+
+	if (x) *x = rx;
+	if (y) *y = ry;
+	return true;
 }
 
 static esp_err_t tca9554_write_reg(uint8_t reg_addr, uint8_t data)
@@ -153,7 +174,7 @@ esp_err_t tca9554_init(esp_tca9554_config_t *cfg)
 	for (int i = 0x01; i < 0x7F; i++) {
 		esp_err_t res = i2c_master_probe(tca_bus, i, 100);
 		if (res == ESP_OK) {
-			ESP_LOGW(TAG, "Found active device at address: 0x%02x", i);
+			ESP_LOGW(TAG, "Found active device at address: 0x%02x", (unsigned int)i);
 		}
 	}
 
@@ -167,19 +188,44 @@ esp_err_t tca9554_init(esp_tca9554_config_t *cfg)
                 .device_address = tca9554_addr,
                 .scl_speed_hz = 100000,
             };
-            i2c_master_bus_add_device(tca_bus, &dev_cfg, &tca_dev);
-            ESP_LOGI(TAG, "TCA9554 found at 0x%02x", tca9554_addr);
+			i2c_master_bus_add_device(tca_bus, &dev_cfg, &tca_dev);
+			ESP_LOGI(TAG, "TCA9554 found at 0x%02x", (unsigned int)tca9554_addr);
 
-            // --- 新增：成功发现IO扩展后，顺便添加触摸设备 ---
-            i2c_device_config_t tp_cfg = {
-                .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-                .device_address = FT5436_I2C_ADDR,
-                .scl_speed_hz = 100000,
-            };
-            if (i2c_master_bus_add_device(tca_bus, &tp_cfg, &tp_dev) == ESP_OK) {
-                ESP_LOGI(TAG, "Touch device added at 0x%02x", FT5436_I2C_ADDR);
-            }else {
-				ESP_LOGW(TAG, "Touch device not found at 0x%02x", FT5436_I2C_ADDR);
+			// --- 新增：成功发现IO扩展后，尝试使用 esp_lcd 的 panel IO 创建 TT21100 touch 设备 ---
+			{
+				esp_lcd_panel_io_i2c_config_t io_cfg = ESP_LCD_TOUCH_IO_I2C_TT21100_CONFIG();
+				/* Ensure a valid SCL speed is provided to the underlying I2C helper */
+				io_cfg.scl_speed_hz = 100000;
+				/* Use the same bus created above */
+				if (esp_lcd_new_panel_io_i2c(tca_bus, &io_cfg, &tp_io) == ESP_OK) {
+					ESP_LOGI(TAG, "Created panel IO for TT21100 on addr 0x%02x", (unsigned int)io_cfg.dev_addr);
+
+					esp_lcd_touch_config_t touch_cfg = {
+						.x_max = 320,
+						.y_max = 240,
+						.rst_gpio_num = GPIO_NUM_NC,
+						.int_gpio_num = GPIO_NUM_NC,
+						.levels = { .reset = 0, .interrupt = 0 },
+						.flags = { .swap_xy = 0, .mirror_x = 0, .mirror_y = 0 },
+						.process_coordinates = NULL,
+						.interrupt_callback = NULL,
+						.user_data = NULL,
+						.driver_data = NULL,
+					};
+
+					if (esp_lcd_touch_new_i2c_tt21100(tp_io, &touch_cfg, &tp_handle) == ESP_OK) {
+						ESP_LOGI(TAG, "TT21100 touch driver attached");
+					} else {
+						ESP_LOGW(TAG, "TT21100 driver not detected or init failed at 0x%02x", (unsigned int)io_cfg.dev_addr);
+						/* Clean up panel IO if touch init failed */
+						if (tp_io) {
+							esp_lcd_panel_io_del(tp_io);
+							tp_io = NULL;
+						}
+					}
+				} else {
+					ESP_LOGW(TAG, "Failed to create panel IO for TT21100 at 0x%02x", (unsigned int)io_cfg.dev_addr);
+				}
 			}
             return ESP_OK;
         }
@@ -189,9 +235,11 @@ esp_err_t tca9554_init(esp_tca9554_config_t *cfg)
 
 esp_err_t tca9554_deinit()
 {
+	if (tp_handle) { esp_lcd_touch_del(tp_handle); tp_handle = NULL; }
+	if (tp_io) { esp_lcd_panel_io_del(tp_io); tp_io = NULL; }
 	if (tp_dev) { i2c_master_bus_rm_device(tp_dev); tp_dev = NULL; }
-    if (tca_dev) { i2c_master_bus_rm_device(tca_dev); tca_dev = NULL; }
-    if (tca_bus && tca_owns_i2c_port) { i2c_del_master_bus(tca_bus); tca_bus = NULL; }
+	if (tca_dev) { i2c_master_bus_rm_device(tca_dev); tca_dev = NULL; }
+	if (tca_bus && tca_owns_i2c_port) { i2c_del_master_bus(tca_bus); tca_bus = NULL; }
     return ESP_OK;
 }
 
