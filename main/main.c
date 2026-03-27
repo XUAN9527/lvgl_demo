@@ -1,10 +1,11 @@
+#include <stdbool.h>
 #include "lvgl.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "board_lcd.h"
+#include "user_board.h"
 #include "esp_system.h"
-#include "esp_random.h"  // 修复点 1：必须包含此头文件
-#include <stdbool.h>
+#include "esp_random.h"
 #include "esp_log.h"
 
 LV_FONT_DECLARE(lv_font_montserrat_32);
@@ -12,10 +13,8 @@ LV_FONT_DECLARE(lv_font_montserrat_32);
 // LVGL 显存缓冲区
 #define BUF_HEIGHT 40
 static lv_disp_draw_buf_t draw_buf;
-static lv_color_t buf1[320 * BUF_HEIGHT];
-static lv_color_t buf2[320 * BUF_HEIGHT];
-
-static esp_lcd_panel_handle_t panel;
+static lv_color_t buf1[LCD_H_RES * BUF_HEIGHT];
+static lv_color_t buf2[LCD_V_RES * BUF_HEIGHT];
 
 // --- 文字内容库 ---
 static const char * phrases[] = {"Hello LVGL", "S3-Korvo V3", "Touch Worked!", "32px Sharp Font"};
@@ -24,7 +23,7 @@ static int phrase_idx = 0;
 // --- 触摸读取回调 ---
 void my_touchpad_read(lv_indev_drv_t *drv, lv_indev_data_t *data) {
     uint16_t x = 0, y = 0;
-    bool touched = board_lcd_read_tp(&x, &y);
+    bool touched = user_board_read_tp(&x, &y);
 
     if (touched) {
         data->state = LV_INDEV_STATE_PR;
@@ -72,19 +71,20 @@ void my_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_ma
 
 void app_main(void)
 {
-    lv_init();
+	static esp_lcd_panel_handle_t panel;
 
-    // 1. 硬件初始化
-    board_lcd_init(&panel, NULL);
+    lv_init();
+	user_board_init();
+    board_lcd_init(panel, NULL);
 
     // 2. 注册显示驱动
-    lv_disp_draw_buf_init(&draw_buf, buf1, buf2, 320 * BUF_HEIGHT);
+    lv_disp_draw_buf_init(&draw_buf, buf1, buf2, LCD_H_RES * BUF_HEIGHT);
     static lv_disp_drv_t disp_drv;
     lv_disp_drv_init(&disp_drv);
     disp_drv.flush_cb = my_flush_cb;
     disp_drv.draw_buf = &draw_buf;
-    disp_drv.hor_res = 320;
-    disp_drv.ver_res = 240;
+    disp_drv.hor_res = LCD_H_RES;
+    disp_drv.ver_res = LCD_V_RES;
     lv_disp_drv_register(&disp_drv);
 
     // 3. 注册输入驱动

@@ -2,6 +2,7 @@ idf_component_register(
 	SRCS 
 		"board_lcd.c"
 		"tca9554.c"
+		"user_board.c"
     INCLUDE_DIRS 
 		"include"
 	REQUIRES

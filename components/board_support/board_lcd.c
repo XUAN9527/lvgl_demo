@@ -1,41 +1,19 @@
 #include "board_lcd.h"
 #include "esp_log.h"
-#include "tca9554.h"
 #include "driver/i2c.h"
 #include "driver/spi_master.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_lcd_panel_io.h"
 #include "esp_lcd_io_spi.h"
 #include "esp_lcd_panel_dev.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_panel_io.h"
 #include "esp_lcd_ili9341.h"
 #include "esp_heap_caps.h"
 
 // #define LCD_TEST_PATTERN_EN
 
 static const char *TAG = "BOARD_LCD";
-
-// Korvo2 v3 LCD configuration from board_def.h
-#define LCD_CLK_GPIO                GPIO_NUM_1
-#define LCD_MOSI_GPIO               GPIO_NUM_0
-#define LCD_DC_GPIO                 GPIO_NUM_2
-#define LCD_CTRL_GPIO               BIT(1)  // TCA9554_GPIO_NUM_1
-#define LCD_RST_GPIO                BIT(2)  // TCA9554_GPIO_NUM_2
-#define LCD_CS_GPIO                 BIT(3)  // TCA9554_GPIO_NUM_3
-#define LCD_H_RES                   320
-#define LCD_V_RES                   240
-#define LCD_SWAP_XY                 (false)
-#define LCD_MIRROR_X                (true)
-#define LCD_MIRROR_Y                (true)
-#define LCD_COLOR_INV               (false)
-
-// 1. 定义触摸中断引脚（对应 TCA9554 的 P4）
-#define TP_INT_PIN_BIT   			BIT(4)
-
-bool board_lcd_read_tp(uint16_t *x, uint16_t *y)
-{
-	return tca9554_read_tp(x, y);
-}
 
 static esp_lcd_panel_handle_t s_panel_handle = NULL;
 void board_lcd_draw_bitmap(int x_start, int y_start, int w, int h, const void *color_data)
@@ -52,49 +30,9 @@ void board_lcd_draw_bitmap(int x_start, int y_start, int w, int h, const void *c
     );
 }
 
-esp_err_t board_lcd_init(esp_lcd_panel_handle_t *out_panel_handle, void *cb)
+esp_err_t board_lcd_init(esp_lcd_panel_handle_t out_panel_handle, void *cb)
 {
 	esp_err_t ret;
-
-	// init IO expander (tca9554_init will create/configure the new-driver I2C bus)
-	esp_tca9554_config_t pca_cfg = {
-		.i2c_port = 1,                  /* use I2C port 1 to share with camera */
-		.i2c_scl = GPIO_NUM_18,
-		.i2c_sda = GPIO_NUM_17,
-		.interrupt_output = -1,
-	};
-	ret = tca9554_init(&pca_cfg);
-	if (ret != ESP_OK) {
-		ESP_LOGE(TAG, "tca9554_init failed: %s", esp_err_to_name(ret));
-		return ret;
-	}
-
-	// configure LCD control pins through expander
-	tca9554_set_io_config(LCD_CTRL_GPIO, TCA9554_IO_OUTPUT);
-	tca9554_set_io_config(LCD_RST_GPIO, TCA9554_IO_OUTPUT);
-	tca9554_set_io_config(LCD_CS_GPIO, TCA9554_IO_OUTPUT);
-	tca9554_set_io_config(TP_INT_PIN_BIT, TCA9554_IO_INPUT);
-	
-	// Ensure all control pins start in a known state
-	tca9554_set_output_state(LCD_CTRL_GPIO, TCA9554_IO_LOW);
-	tca9554_set_output_state(LCD_RST_GPIO, TCA9554_IO_LOW);
-	tca9554_set_output_state(LCD_CS_GPIO, TCA9554_IO_HIGH); // CS high = inactive
-	vTaskDelay(10 / portTICK_PERIOD_MS);
-	
-	// Perform LCD reset sequence
-	tca9554_set_output_state(LCD_RST_GPIO, TCA9554_IO_LOW);
-	vTaskDelay(10 / portTICK_PERIOD_MS);
-	tca9554_set_output_state(LCD_RST_GPIO, TCA9554_IO_HIGH);
-	vTaskDelay(100 / portTICK_PERIOD_MS); // Wait for LCD to reset
-	
-	// Set control pin high and CS low to activate LCD
-	tca9554_set_output_state(LCD_CTRL_GPIO, TCA9554_IO_HIGH);
-	tca9554_set_output_state(LCD_CS_GPIO, TCA9554_IO_LOW); // CS low = active
-	vTaskDelay(10 / portTICK_PERIOD_MS);
-	
-	// Enable LCD backlight (assume LCD_CTRL_GPIO controls backlight)
-	// Keep LCD_CTRL_GPIO high for backlight ON
-	tca9554_set_output_state(LCD_CTRL_GPIO, TCA9554_IO_HIGH);
 
 	// initialize SPI bus for LCD
 	spi_bus_config_t buscfg = {
@@ -223,7 +161,7 @@ esp_err_t board_lcd_init(esp_lcd_panel_handle_t *out_panel_handle, void *cb)
 	s_panel_handle = panel_handle;
 
 	if (out_panel_handle) {
-		*out_panel_handle = panel_handle;
+		out_panel_handle = panel_handle;
 	}
 	return ESP_OK;
 }

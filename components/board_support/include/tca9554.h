@@ -16,8 +16,12 @@ extern "C" {
 #endif
 
 #include "driver/gpio.h"
-#include "driver/i2c.h"   /* for i2c_port_t */
+#include "driver/i2c.h"
+#include "driver/i2c_master.h"
+#include "driver/i2c_types.h"
 #include "esp_err.h"
+
+#define TCA9554_SCL_SPEED_HZ 100000
 
 typedef enum {
     TCA9554_GPIO_NUM_0 = BIT(0),
@@ -54,9 +58,7 @@ typedef struct {
     gpio_num_t  interrupt_output;
 } esp_tca9554_config_t;
 
-esp_err_t tca9554_init(esp_tca9554_config_t *cfg);
-/* convenience wrapper used by board_lcd later */
-
+esp_err_t tca9554_init(esp_tca9554_config_t *cfg, i2c_master_bus_handle_t *out_tca_bus, i2c_master_dev_handle_t *out_tca_dev);
 esp_err_t tca9554_deinit(void);
 esp_tca9554_io_level_t tca9554_get_input_state(esp_tca9554_gpio_num_t gpio_num);
 esp_tca9554_io_level_t tca9554_get_output_state(esp_tca9554_gpio_num_t gpio_num);
@@ -65,7 +67,6 @@ esp_err_t tca9554_set_polarity_inversion(esp_tca9554_gpio_num_t gpio_num, esp_tc
 esp_tca9554_io_config_t tca9554_get_io_config(esp_tca9554_gpio_num_t gpio_num);
 esp_err_t tca9554_set_io_config(esp_tca9554_gpio_num_t gpio_num, esp_tca9554_io_config_t io_config);
 void tca9554_read_all(void);
-bool tca9554_read_tp(uint16_t *x, uint16_t *y);
 
 #ifdef __cplusplus
 }
