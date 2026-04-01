@@ -10,23 +10,6 @@
 #include "tca9554.h"
 #include "esp_lcd_touch_tt21100.h"
 
-/* Define error codes if not already defined (should be in esp_err.h) */
-#ifndef ESP_FAIL
-#define ESP_FAIL -1
-#endif
-
-#ifndef ESP_ERR_INVALID_ARG
-#define ESP_ERR_INVALID_ARG 0x102
-#endif
-
-#ifndef ESP_ERR_NOT_FOUND
-#define ESP_ERR_NOT_FOUND 0x105
-#endif
-
-#ifndef I2C_CLK_SRC_APB
-#define I2C_CLK_SRC_APB 0  /* Use APB clock source */
-#endif
-
 static const char *TAG = "TCA9554";
 
 static bool tca_owns_i2c_port = false;
@@ -122,7 +105,7 @@ esp_err_t tca9554_init(esp_tca9554_config_t *cfg, i2c_master_bus_handle_t *out_t
 	s_tca_dev = NULL;
 	ESP_LOGI(TAG, "Created new I2C bus on port %d", cfg->i2c_port);
 
-	// 探测并添加 TCA9554 设备
+	// 探测所有设备
 	ESP_LOGI(TAG, "Scanning I2C bus for other devices...");
 	for (int i = 0x01; i < 0x7F; i++) {
 		esp_err_t res = i2c_master_probe(s_tca_bus, i, 100);
